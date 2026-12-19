@@ -10,15 +10,75 @@ class FeedPage {
 }
 
 /// 统一的业务异常：把底层错误翻译成用户能看懂的中文提示
+///
+/// [message] 给普通用户看（简短、可操作）；[detail] 给排查用（异常类型、状态码、
+/// 底层错误原文、请求地址）。界面两层都展示，出问题时不必再翻日志。
 class DataSourceException implements Exception {
-  const DataSourceException(this.message, [this.statusCode, this.cause]);
+  const DataSourceException(this.message, [this.statusCode, this.cause, this.detail]);
 
   final String message;
   final int? statusCode;
   final Object? cause;
 
+  /// 排查细节；为空表示没有更多信息
+  final String? detail;
+
+  /// 界面展示用的完整文本：有 detail 时把两段拼起来
+  String get fullText {
+    final extra = detail;
+    if (extra == null || extra.isEmpty) return message;
+    return '$message\n$extra';
+  }
+
   @override
-  String toString() => 'DataSourceException: $message';
+  String toString() => detail == null || detail!.isEmpty
+      ? 'DataSourceException: $message'
+      : 'DataSourceException: $message ($detail)';
+}
+
+/// 把任意异常整理成带 [DataSourceException.detail] 的业务异常。
+///
+/// 用于 UI 层 catch：仓库抛出的 [DataSourceException] 原样透传（缺 detail 时补一份），
+/// 其余异常（类型转换、空指针等）也保留原始类型与文本，不再被替换成固定文案。
+DataSourceException toDataSourceException(
+  Object error, {
+  String fallbackMessage = '加载失败，请检查网络后重试',
+}) {
+  if (error is DataSourceException) {
+    if (error.detail != null && error.detail!.isNotEmpty) return error;
+    return DataSourceException(
+      error.message,
+      error.statusCode,
+      error.cause ?? error,
+      describeErrorDetail(error.cause ?? error, statusCode: error.statusCode),
+    );
+  }
+  return DataSourceException(
+    fallbackMessage,
+    null,
+    error,
+    describeErrorDetail(error),
+  );
+}
+
+/// 生成排查用的细节文本：异常类型、HTTP 状态码、dio 错误类型、底层错误与请求地址。
+String describeErrorDetail(Object? error, {int? statusCode}) {
+  final lines = <String>[];
+  if (error != null) lines.add('异常类型：${error.runtimeType}');
+  if (statusCode != null) lines.add('HTTP 状态码：$statusCode');
+  if (error is DioException) {
+    lines.add('dio 类型：${error.type.name}');
+    final message = error.message;
+    if (message != null && message.trim().isNotEmpty) lines.add('dio 信息：$message');
+    final inner = error.error;
+    if (inner != null) lines.add('底层错误：${inner.runtimeType}: $inner');
+    final uri = error.requestOptions.uri.toString();
+    if (uri.isNotEmpty) lines.add('请求地址：$uri');
+  } else if (error != null) {
+    final text = error.toString();
+    if (text.isNotEmpty) lines.add('原始错误：$text');
+  }
+  return lines.join('\n');
 }
 
 /// 数据源抽象层：UI 只依赖该接口，Mock / Piped / Invidious 实现可在设置里热切换
@@ -45,26 +105,32 @@ abstract class VideoRepository {
 DataSourceException mapNetworkError(Object error) {
   if (error is! DioException) {
     // 非网络类错误（JSON 结构变化、类型转换失败等）
-    return DataSourceException('数据解析失败，请更换实例或稍后再试', null, error);
+    return DataSourceException(
+      '数据解析失败，请更换实例或稍后再试',
+      null,
+      error,
+      describeErrorDetail(error),
+    );
   }
   final code = error.response?.statusCode;
   final type = error.type;
+  final detail = describeErrorDetail(error, statusCode: code);
   if (_isTimeout(type)) {
-    return DataSourceException('连接超时，请检查网络或更换实例', code, error);
+    return DataSourceException('连接超时，请检查网络或更换实例', code, error, detail);
   }
   if (type == DioExceptionType.badCertificate) {
-    return DataSourceException('证书校验失败，请更换实例', code, error);
+    return DataSourceException('证书校验失败，请更换实例', code, error, detail);
   }
   if (type == DioExceptionType.connectionError) {
-    return DataSourceException('无法连接实例（可能已失效），请在设置里换一个', code, error);
+    return DataSourceException('无法连接实例（可能已失效），请在设置里换一个', code, error, detail);
   }
   if (type == DioExceptionType.badResponse) {
-    return DataSourceException(_badResponseMessage(code), code, error);
+    return DataSourceException(_badResponseMessage(code), code, error, detail);
   }
   if (type == DioExceptionType.cancel) {
-    return DataSourceException('请求已取消', code, error);
+    return DataSourceException('请求已取消', code, error, detail);
   }
-  return DataSourceException('网络异常：${error.message ?? '未知错误'}', code, error);
+  return DataSourceException('网络异常：${error.message ?? '未知错误'}', code, error, detail);
 }
 
 /// 超时类异常；按成员名兜底匹配所有以 Timeout 结尾的类型，兼容 dio 后续新增的成员

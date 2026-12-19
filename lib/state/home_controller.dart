@@ -18,6 +18,9 @@ class TabFeed {
   bool noMore = false;
   String? error;
 
+  /// 与 [error] 配套的排查细节（异常类型、状态码、底层错误原文）
+  String? errorDetail;
+
   /// 刷新时递增；在途的“加载更多”结果若代数不一致则丢弃，
   /// 避免翻页把旧数据拼到刷新后的新列表后面
   int generation = 0;
@@ -59,6 +62,7 @@ class HomeController extends ChangeNotifier {
       ..loadingMore = false
       ..loadMoreFailed = false
       ..error = null
+      ..errorDetail = null
       ..everLoaded = true;
     notifyListeners();
     try {
@@ -73,7 +77,11 @@ class HomeController extends ChangeNotifier {
         ..page = 1
         ..noMore = result.nextCursor == null || result.items.isEmpty;
     } catch (e) {
-      tabFeed.error = e is DataSourceException ? e.message : '加载失败，请检查网络后重试';
+      // 保留原始异常（含状态码 / dio 类型 / 底层错误），不只展示一句固定文案
+      final ex = toDataSourceException(e, fallbackMessage: '加载失败，请检查网络后重试');
+      tabFeed
+        ..error = ex.message
+        ..errorDetail = ex.detail;
     } finally {
       tabFeed.initializing = false;
       notifyListeners();
@@ -90,7 +98,8 @@ class HomeController extends ChangeNotifier {
     tabFeed
       ..loadingMore = true
       ..loadMoreFailed = false
-      ..error = null;
+      ..error = null
+      ..errorDetail = null;
     notifyListeners();
     try {
       final result = await _repo.fetchFeed(
@@ -112,9 +121,11 @@ class HomeController extends ChangeNotifier {
       if (result.nextCursor == null || result.items.isEmpty) tabFeed.noMore = true;
     } catch (e) {
       if (generation != tabFeed.generation) return;
+      final ex = toDataSourceException(e, fallbackMessage: '加载更多失败，请点击重试');
       tabFeed
         ..loadMoreFailed = true
-        ..error = '加载更多失败，请点击重试';
+        ..error = '加载更多失败，请点击重试'
+        ..errorDetail = ex.detail;
     } finally {
       if (generation == tabFeed.generation) tabFeed.loadingMore = false;
       notifyListeners();

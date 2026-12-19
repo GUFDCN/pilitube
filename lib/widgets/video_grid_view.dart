@@ -11,6 +11,7 @@ class VideoGridView extends StatefulWidget {
     required this.items,
     required this.initializing,
     this.error,
+    this.detail,
     required this.loadingMore,
     this.loadMoreFailed = false,
     required this.noMore,
@@ -30,6 +31,10 @@ class VideoGridView extends StatefulWidget {
   /// items 为空：显示整页错误 + 重试按钮；
   /// items 非空：刷新失败则用 SnackBar 提示并保留旧内容，加载更多失败见 [loadMoreFailed]
   final String? error;
+
+  /// 与 [error] 配套的排查细节（异常类型、HTTP 状态码、底层错误原文）。
+  /// 用小号字体展示，可长按选中复制，方便把日志发给开发者。
+  final String? detail;
   final bool loadingMore;
 
   /// 加载更多失败：滚动不再自动重试，需点击尾部提示或下拉刷新
@@ -77,6 +82,22 @@ class _VideoGridViewState extends State<VideoGridView> {
     if (widget.items.isNotEmpty && widget.error != null) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.error!)));
     }
+  }
+
+  /// 错误详情：小号字体、可选中复制
+  Widget _buildDetail(BuildContext context, String text, {int? maxLines}) {
+    final scheme = Theme.of(context).colorScheme;
+    return SelectableText(
+      text,
+      maxLines: maxLines,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: 11,
+        height: 1.5,
+        fontFamily: 'monospace',
+        color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
+      ),
+    );
   }
 
   @override
@@ -161,6 +182,13 @@ class _VideoGridViewState extends State<VideoGridView> {
               style: TextStyle(fontSize: 14, height: 1.5, color: scheme.onSurfaceVariant),
             ),
           ),
+          if (widget.detail != null && widget.detail!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: _buildDetail(context, widget.detail!),
+            ),
+          ],
           const SizedBox(height: 20),
           Center(
             child: FilledButton.tonal(
@@ -201,9 +229,16 @@ class _VideoGridViewState extends State<VideoGridView> {
       child = InkWell(
         onTap: widget.onLoadMore,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Center(
-            child: Text('加载失败，点击重试', style: TextStyle(fontSize: 12, color: scheme.error)),
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('加载失败，点击重试', style: TextStyle(fontSize: 12, color: scheme.error)),
+              if (widget.detail != null && widget.detail!.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                _buildDetail(context, widget.detail!, maxLines: 4),
+              ],
+            ],
           ),
         ),
       );

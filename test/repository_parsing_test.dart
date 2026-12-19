@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pilitube/data/invidious_repository.dart';
@@ -115,13 +117,30 @@ void main() {
       expect(mapNetworkError(dioError(503)).statusCode, 503);
     });
 
+    test('detail 保留状态码、dio 类型与请求地址，便于直接定位', () {
+      final error = mapNetworkError(dioError(500));
+      expect(error.detail, isNotNull);
+      expect(error.detail, contains('500'));
+      expect(error.detail, contains('DioException'));
+      expect(error.detail, contains('badResponse'));
+      expect(error.detail, contains('https://example.com'));
+      // fullText 同时含用户文案与排查细节
+      expect(error.fullText, contains(error.message));
+      expect(error.fullText, contains('500'));
+    });
+
     test('连接失败与非网络异常也有兜底提示', () {
       final connectionError = DioException(
         requestOptions: RequestOptions(path: 'https://example.com'),
         type: DioExceptionType.connectionError,
+        error: SocketException('Connection refused'),
       );
       expect(mapNetworkError(connectionError).message, contains('无法连接实例'));
-      expect(mapNetworkError(StateError('bad json')).message, contains('数据解析失败'));
+      expect(mapNetworkError(connectionError).detail, contains('Connection refused'));
+      final parseError = mapNetworkError(StateError('bad json'));
+      expect(parseError.message, contains('数据解析失败'));
+      expect(parseError.detail, contains('StateError'));
+      expect(parseError.detail, contains('bad json'));
     });
 
     test('所有以 Timeout 结尾的异常类型（含 dio 新版新增的成员）都翻译为超时提示', () {

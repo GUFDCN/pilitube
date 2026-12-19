@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pilitube/data/mock_repository.dart';
 import 'package:pilitube/data/video_repository.dart';
@@ -106,6 +107,32 @@ void main() {
     expect(controller.feed(0).initializing, isFalse);
   });
 
+  test('首屏 HTTP 失败：error 与 errorDetail 都保留状态码和异常类型', () async {
+    final controller = HomeController(_StatusFailRepository(503));
+    await controller.ensureLoaded(0);
+    final feed = controller.feed(0);
+    expect(feed.items, isEmpty);
+    expect(feed.error, contains('503'));
+    expect(feed.errorDetail, isNotNull);
+    expect(feed.errorDetail, contains('HTTP 状态码：503'));
+    expect(feed.errorDetail, contains('DioException'));
+    expect(feed.errorDetail, contains('/trending'));
+  });
+
+  test('翻页 HTTP 失败：loadMoreFailed 同时带上 detail，刷新后清空', () async {
+    final controller = HomeController(_StatusFailOnPagingRepository());
+    await controller.ensureLoaded(0);
+    await controller.loadMore(0);
+    final feed = controller.feed(0);
+    expect(feed.loadMoreFailed, isTrue);
+    expect(feed.error, '加载更多失败，请点击重试');
+    expect(feed.errorDetail, contains('HTTP 状态码：502'));
+
+    await controller.refresh(0);
+    expect(controller.feed(0).loadMoreFailed, isFalse);
+    expect(controller.feed(0).errorDetail, isNull);
+  });
+
   test('翻页在途时下拉刷新，旧的翻页结果被丢弃', () async {
     final repo = _SlowPagingRepository();
     final controller = HomeController(repo);
@@ -138,5 +165,51 @@ class _AlwaysFailRepository implements VideoRepository {
     bool forceRefresh = false,
   }) async {
     throw DataSourceException('实例挂了');
+  }
+}
+
+/// 按仓库层的方式抛错：DioException → mapNetworkError，用来验证 UI 拿到的是可排查的异常
+DioException _httpError(int status, String path) => DioException(
+      requestOptions: RequestOptions(path: path),
+      response: Response(requestOptions: RequestOptions(path: path), statusCode: status),
+      type: DioExceptionType.badResponse,
+    );
+
+/// 首屏就返回 HTTP 错误的仓库
+class _StatusFailRepository implements VideoRepository {
+  _StatusFailRepository(this.status);
+
+  final int status;
+
+  @override
+  String get name => 'status-$status';
+
+  @override
+  Future<FeedPage> fetchFeed({
+    required String? keyword,
+    required int page,
+    String? cursor,
+    bool forceRefresh = false,
+  }) async {
+    throw mapNetworkError(_httpError(status, 'https://pipedapi.example.com/trending'));
+  }
+}
+
+/// 第一页正常、翻页返回 HTTP 错误的仓库
+class _StatusFailOnPagingRepository implements VideoRepository {
+  @override
+  String get name => 'status-paging';
+
+  @override
+  Future<FeedPage> fetchFeed({
+    required String? keyword,
+    required int page,
+    String? cursor,
+    bool forceRefresh = false,
+  }) async {
+    if (page > 1) {
+      throw mapNetworkError(_httpError(502, 'https://pipedapi.example.com/nextpage/search'));
+    }
+    return FeedPage([_item('first')], nextCursor: 'next');
   }
 }

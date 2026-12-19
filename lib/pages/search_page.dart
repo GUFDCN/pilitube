@@ -29,6 +29,9 @@ class _SearchPageState extends State<SearchPage> {
   bool _noMore = false;
   String? _error;
 
+  /// 与 [_error] 配套的排查细节（异常类型、状态码、底层错误原文）
+  String? _errorDetail;
+
   @override
   void dispose() {
     _input.dispose();
@@ -49,6 +52,7 @@ class _SearchPageState extends State<SearchPage> {
       _loadingMore = false;
       _loadMoreFailed = false;
       _error = null;
+      _errorDetail = null;
       _page = 1;
       _noMore = false;
       if (!keepItems) _items = [];
@@ -63,7 +67,11 @@ class _SearchPageState extends State<SearchPage> {
       });
     } catch (e) {
       if (!mounted || generation != _generation) return;
-      setState(() => _error = e is DataSourceException ? e.message : '搜索失败，请稍后再试');
+      final ex = toDataSourceException(e, fallbackMessage: '搜索失败，请稍后再试');
+      setState(() {
+        _error = ex.message;
+        _errorDetail = ex.detail;
+      });
     } finally {
       if (mounted && generation == _generation) setState(() => _initializing = false);
     }
@@ -77,6 +85,7 @@ class _SearchPageState extends State<SearchPage> {
       _loadingMore = true;
       _loadMoreFailed = false;
       _error = null;
+      _errorDetail = null;
     });
     try {
       final result = await repository.fetchFeed(keyword: _keyword, page: _page + 1, cursor: _cursor);
@@ -93,9 +102,11 @@ class _SearchPageState extends State<SearchPage> {
       });
     } catch (e) {
       if (!mounted || generation != _generation) return;
+      final ex = toDataSourceException(e, fallbackMessage: '加载更多失败，请点击重试');
       setState(() {
         _loadMoreFailed = true;
         _error = '加载更多失败，请点击重试';
+        _errorDetail = ex.detail;
       });
     } finally {
       if (mounted && generation == _generation) setState(() => _loadingMore = false);
@@ -133,6 +144,7 @@ class _SearchPageState extends State<SearchPage> {
         items: _items,
         initializing: _initializing,
         error: _error,
+        detail: _errorDetail,
         loadingMore: _loadingMore,
         loadMoreFailed: _loadMoreFailed,
         noMore: _noMore,

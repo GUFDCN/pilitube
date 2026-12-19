@@ -34,6 +34,7 @@ class _HomeTabViewState extends State<HomeTabView>
       items: feed.items,
       initializing: feed.initializing,
       error: feed.error,
+      detail: feed.errorDetail,
       loadingMore: feed.loadingMore,
       loadMoreFailed: feed.loadMoreFailed,
       noMore: feed.noMore,

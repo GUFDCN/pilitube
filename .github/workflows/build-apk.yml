@@ -1,0 +1,52 @@
+# 云端打包：推送到 GitHub 后自动构建 APK，无需本机安装 Android SDK
+name: build-apk
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch: # 支持在 Actions 页面手动触发
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Gradle 构建需要 JDK 17
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 固定一个满足 pubspec 约束（>=3.4.0）的稳定版，保证构建可复现
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.27.4'
+          cache: true
+
+      # 补齐 Android 工程壳：只生成缺失的文件，不覆盖已提交的 lib/ test/ Manifest
+      - name: 补齐 Android 工程壳
+        run: flutter create . --platforms android --project-name pilitube
+
+      - name: 拉取依赖
+        run: flutter pub get
+
+      # 以下两步不阻塞打包：即使有告警 / 测试失败，APK 照常产出；但建议把红字日志修掉
+      - name: 静态检查
+        run: flutter analyze
+        continue-on-error: true
+
+      - name: 单元测试
+        run: flutter test
+        continue-on-error: true
+
+      - name: 打包 APK
+        run: flutter build apk --release --split-per-abi
+
+      - name: 上传 APK 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilitube-apk
+          path: build/app/outputs/flutter-apk/*.apk
+          retention-days: 14

@@ -1,0 +1,37 @@
+name: pilitube
+description: "PiliTube —— B 站风双列瀑布流的 YouTube 第三方客户端（MVP 阶段）"
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # ---- 状态管理 ----
+  provider: ^6.1.2
+  # ---- 网络层（节流 / 重试 / 缓存的封装见 lib/data/http_client.dart）----
+  dio: ^5.4.3
+  # ---- 设置持久化（主题 / 数据源 / 实例地址）----
+  shared_preferences: ^2.2.3
+  # ---- 缩略图与头像的磁盘缓存加载 ----
+  cached_network_image: ^3.3.1
+
+  # ================== 第二阶段（视频播放）取消注释即可 ==================
+  # 播放器内核（libmpv，免 GMS，支持硬解与手势控制）：
+  # media_kit: ^1.1.11
+  # media_kit_video: ^1.2.5
+  # Android 原生库：
+  # media_kit_libs_android_video: ^1.3.6
+  # ================== 备选免登录解析（阶段三按需启用）==================
+  # youtube_explode_dart: ^2.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

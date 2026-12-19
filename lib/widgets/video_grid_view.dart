@@ -113,7 +113,7 @@ class _VideoGridViewState extends State<VideoGridView> {
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
-                    final item = widget.items[index!];
+                    final item = widget.items[index];
                     return VideoCard(item: item, onTap: () => widget.onOpenVideo(item));
                   },
                   childCount: widget.items.length,

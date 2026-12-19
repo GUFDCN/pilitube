@@ -38,40 +38,45 @@ abstract class VideoRepository {
   });
 }
 
-/// 将底层异常翻译为友好提示（UI 直接展示 message）
+/// 将底层异常翻译为友好提示（UI 直接展示 message）。
+///
+/// 这里用条件判断而不是穷举 switch：dio 的小版本会新增 [DioExceptionType] 成员
+/// （如 5.11 的 transformTimeout），穷举写法会在依赖升级后直接编译失败。
 DataSourceException mapNetworkError(Object error) {
-  if (error is DioException) {
-    final code = error.response?.statusCode;
-    switch (error.type) {
-      case DioExceptionType.connectionTimeout:
-      case DioExceptionType.sendTimeout:
-      case DioExceptionType.receiveTimeout:
-        return DataSourceException('连接超时，请检查网络或更换实例', code, error);
-      case DioExceptionType.badCertificate:
-        return DataSourceException('证书校验失败，请更换实例', code, error);
-      case DioExceptionType.connectionError:
-        return DataSourceException('无法连接实例（可能已失效），请在设置里换一个', code, error);
-      case DioExceptionType.badResponse:
-        if (code == 403) {
-          return DataSourceException('实例返回 403（可能限制了访问），请更换实例或稍后再试', code, error);
-        }
-        if (code == 429) {
-          return DataSourceException('请求太频繁（429），请稍后再试', code, error);
-        }
-        if (code == 404) {
-          return DataSourceException('接口不存在（404），该实例版本可能不兼容，请更换实例', code, error);
-        }
-        return DataSourceException(
-          '实例响应异常${code == null ? '' : '（HTTP $code）'}，请稍后再试或更换实例',
-          code,
-          error,
-        );
-      case DioExceptionType.cancel:
-        return DataSourceException('请求已取消', code, error);
-      case DioExceptionType.unknown:
-        return DataSourceException('网络异常：${error.message ?? '未知错误'}', code, error);
-    }
+  if (error is! DioException) {
+    // 非网络类错误（JSON 结构变化、类型转换失败等）
+    return DataSourceException('数据解析失败，请更换实例或稍后再试', null, error);
   }
-  // 非网络类错误（JSON 结构变化、类型转换失败等）
-  return DataSourceException('数据解析失败，请更换实例或稍后再试', null, error);
+  final code = error.response?.statusCode;
+  final type = error.type;
+  if (_isTimeout(type)) {
+    return DataSourceException('连接超时，请检查网络或更换实例', code, error);
+  }
+  if (type == DioExceptionType.badCertificate) {
+    return DataSourceException('证书校验失败，请更换实例', code, error);
+  }
+  if (type == DioExceptionType.connectionError) {
+    return DataSourceException('无法连接实例（可能已失效），请在设置里换一个', code, error);
+  }
+  if (type == DioExceptionType.badResponse) {
+    return DataSourceException(_badResponseMessage(code), code, error);
+  }
+  if (type == DioExceptionType.cancel) {
+    return DataSourceException('请求已取消', code, error);
+  }
+  return DataSourceException('网络异常：${error.message ?? '未知错误'}', code, error);
+}
+
+/// 超时类异常；按成员名兜底匹配所有以 Timeout 结尾的类型，兼容 dio 后续新增的成员
+bool _isTimeout(DioExceptionType type) =>
+    type == DioExceptionType.connectionTimeout ||
+    type == DioExceptionType.sendTimeout ||
+    type == DioExceptionType.receiveTimeout ||
+    type.name.endsWith('Timeout');
+
+String _badResponseMessage(int? code) {
+  if (code == 403) return '实例返回 403（可能限制了访问），请更换实例或稍后再试';
+  if (code == 429) return '请求太频繁（429），请稍后再试';
+  if (code == 404) return '接口不存在（404），该实例版本可能不兼容，请更换实例';
+  return '实例响应异常${code == null ? '' : '（HTTP $code）'}，请稍后再试或更换实例';
 }

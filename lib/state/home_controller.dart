@@ -52,8 +52,9 @@ class HomeController extends ChangeNotifier {
   Future<void> refresh(int index) async {
     final tabFeed = feed(index);
     if (tabFeed.initializing) return;
+    // 自增不能写在级联里（..generation++ 不是合法 Dart），单独成句
+    tabFeed.generation++;
     tabFeed
-      ..generation++
       ..initializing = true
       ..loadingMore = false
       ..loadMoreFailed = false

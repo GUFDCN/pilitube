@@ -123,5 +123,20 @@ void main() {
       expect(mapNetworkError(connectionError).message, contains('无法连接实例'));
       expect(mapNetworkError(StateError('bad json')).message, contains('数据解析失败'));
     });
+
+    test('所有以 Timeout 结尾的异常类型（含 dio 新版新增的成员）都翻译为超时提示', () {
+      for (final type in DioExceptionType.values) {
+        if (!type.name.endsWith('Timeout')) continue;
+        final error = DioException(requestOptions: RequestOptions(path: 'https://example.com'), type: type);
+        expect(mapNetworkError(error).message, '连接超时，请检查网络或更换实例', reason: type.name);
+      }
+    });
+
+    test('任意 DioExceptionType 都有提示文案（dio 升级新增成员时不会漏）', () {
+      for (final type in DioExceptionType.values) {
+        final error = DioException(requestOptions: RequestOptions(path: 'https://example.com'), type: type);
+        expect(mapNetworkError(error).message, isNotEmpty, reason: type.name);
+      }
+    });
   });
 }

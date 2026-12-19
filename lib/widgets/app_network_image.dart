@@ -39,7 +39,8 @@ class AppNetworkImage extends StatelessWidget {
       height: height,
       fit: fit,
       fadeInDuration: const Duration(milliseconds: 160),
-      placeholder: placeholder,
+      // CachedNetworkImage 的回调签名带 url / error 参数，这里适配成本组件的简单签名
+      placeholder: (context, _) => placeholder(context),
       errorWidget: (context, _, error) => errorWidget(context, error),
     );
   }

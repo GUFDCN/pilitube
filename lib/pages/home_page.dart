@@ -16,8 +16,23 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   late final TabController _tabController =
       TabController(length: kHomeTabs.length, vsync: this);
 
+  /// 当前显示的标签下标；变化时重建一次，把“谁是当前标签”下发给各标签页
+  int _currentIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController.addListener(_onTabChanged);
+  }
+
+  void _onTabChanged() {
+    if (_tabController.index == _currentIndex) return;
+    setState(() => _currentIndex = _tabController.index);
+  }
+
   @override
   void dispose() {
+    _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     super.dispose();
   }
@@ -71,7 +86,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
               child: TabBarView(
                 controller: _tabController,
                 children: [
-                  for (var i = 0; i < kHomeTabs.length; i++) HomeTabView(tabIndex: i),
+                  for (var i = 0; i < kHomeTabs.length; i++)
+                    HomeTabView(tabIndex: i, isCurrent: i == _currentIndex),
                 ],
               ),
             ),

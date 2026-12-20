@@ -10,16 +10,24 @@ import 'package:logging/logging.dart';
 /// 而且它失败后会静默重试多轮（每个客户端 5 次、依次换客户端），外部看起来就是无限转圈。
 /// 注入这个客户端后，卡住的请求会在 [requestTimeout] 后失败，库的重试链才能往下走。
 class TimeoutHttpClient extends http.BaseClient {
-  TimeoutHttpClient({this.requestTimeout = const Duration(seconds: 8), http.Client? inner})
-      : _inner = inner ?? http.Client();
+  TimeoutHttpClient({
+    this.requestTimeout = const Duration(seconds: 8),
+    this.minInterval = const Duration(milliseconds: 500),
+    http.Client? inner,
+  }) : _inner = inner ?? http.Client();
 
   /// 单个请求的超时时间
   final Duration requestTimeout;
 
+  /// 相邻两个请求的最小间隔：库会连发请求，这里统一限速
+  final Duration minInterval;
+
   final http.Client _inner;
+  DateTime _lastSentAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    await _pace();
     try {
       return await _inner.send(request).timeout(requestTimeout);
     } on TimeoutException {
@@ -29,6 +37,12 @@ class TimeoutHttpClient extends http.BaseClient {
         request.url,
       );
     }
+  }
+
+  Future<void> _pace() async {
+    final elapsed = DateTime.now().difference(_lastSentAt);
+    if (elapsed < minInterval) await Future<void>.delayed(minInterval - elapsed);
+    _lastSentAt = DateTime.now();
   }
 
   @override
@@ -44,17 +58,27 @@ class YoutubeDiagnostics {
   static final Queue<String> _recent = Queue<String>();
   static StreamSubscription<LogRecord>? _subscription;
 
+  /// 每条库内部告警 / 错误的同步回调（参数：日志器短名、消息）。
+  /// 用于在库“刚一报限流”时立刻中止当前解析——库自己的重试次数是写死的，只能从这里打断。
+  static void Function(String logger, String message)? onLog;
+
+  /// 是否属于“被限流”的日志 / 异常文本
+  static bool mentionsRateLimit(String text) =>
+      text.contains('RequestLimitExceeded') || text.contains('rate limiting');
+
   /// 开始采集（幂等）
   static void attach() {
     _subscription ??= Logger.root.onRecord.listen((record) {
       if (!record.loggerName.startsWith('YoutubeExplode')) return;
       if (record.level < Level.WARNING) return;
+      final logger = record.loggerName.split('.').last;
       final message = record.message.toString().trim();
       if (message.isEmpty) return;
-      _recent.addLast('${record.loggerName.split('.').last}: $message');
+      _recent.addLast('$logger: $message');
       while (_recent.length > _capacity) {
         _recent.removeFirst();
       }
+      onLog?.call(logger, message);
     });
   }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pilitube/data/invidious_repository.dart';
 import 'package:pilitube/data/mock_repository.dart';
@@ -10,6 +11,21 @@ import 'package:pilitube/data/youtube_repository.dart';
 import 'package:pilitube/models/video_item.dart';
 import 'package:pilitube/pages/player_page.dart';
 import 'package:pilitube/player/playback_engine.dart';
+
+/// 拦截系统剪贴板，记录测试期间复制进去的文本
+List<String> _watchClipboard(WidgetTester tester) {
+  final copied = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      copied.add((call.arguments as Map)['text'] as String);
+    }
+    return null;
+  });
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return copied;
+}
 
 const _item = VideoItem(
   id: 'vid1',
@@ -228,7 +244,8 @@ void main() {
       expect(engine.seeks.single, greaterThan(const Duration(seconds: 10)));
     });
 
-    testWidgets('解析失败时显示具体原因和排查细节，点击重试会再解析', (tester) async {
+    testWidgets('解析失败时只显示简短提示；完整细节点“复制详情”才取到；重试会再解析', (tester) async {
+      final copied = _watchClipboard(tester);
       var attempts = 0;
       await pumpPlayer(
         tester,
@@ -241,8 +258,15 @@ void main() {
       await tester.pump();
       expect(find.byType(Slider), findsNothing);
       expect(find.text('打开视频失败'), findsOneWidget);
-      expect(find.textContaining('PO Token'), findsOneWidget);
+      // 原始异常不直接铺在页面上
+      expect(find.textContaining('PO Token'), findsNothing);
       expect(engine.opened, isEmpty);
+
+      await tester.tap(find.text('复制详情'));
+      await tester.pump();
+      expect(copied, hasLength(1));
+      expect(copied.single, contains('PO Token'));
+      expect(find.text('错误详情已复制'), findsOneWidget);
 
       await tester.tap(find.text('重试'));
       await tester.pump();
@@ -250,7 +274,8 @@ void main() {
       expect(attempts, 2);
     });
 
-    testWidgets('播放引擎报错时把原文显示出来', (tester) async {
+    testWidgets('播放引擎报错时显示简短提示，原文通过“复制详情”取', (tester) async {
+      final copied = _watchClipboard(tester);
       await pumpPlayer(tester, resolver: (_) async => const StreamSources(videoUrl: 'https://v/m', note: 'n'));
       await tester.pump();
       await tester.pump();
@@ -259,7 +284,10 @@ void main() {
       // 流事件的送达与界面重建可能跨帧，多等一帧
       await tester.pump();
       expect(find.text('播放出错'), findsOneWidget);
-      expect(find.textContaining('403 Forbidden'), findsOneWidget);
+      expect(find.textContaining('403 Forbidden'), findsNothing);
+      await tester.tap(find.text('复制详情'));
+      await tester.pump();
+      expect(copied.single, contains('403 Forbidden'));
     });
 
     testWidgets('离开页面时释放播放器', (tester) async {

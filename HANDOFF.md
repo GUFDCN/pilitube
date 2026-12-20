@@ -45,3 +45,12 @@ B 站风双列瀑布流的 YouTube 第三方客户端（Flutter，免 GMS，免�
 - **库自身没有网络超时**，且失败后静默多重试（每客户端 5 次，依次 android → ios → tv），真机表现为“正在解析播放地址…”无限转圈。上游 issue #323（视频可播却报 VideoUnavailableException）、#378 仍为 open。
 - 修复方式（本仓库）：`TimeoutHttpClient` 注入（单请求 8 秒）+ 整体时限（解析 / 列表 25 秒、播放器 open 30 秒），到点必抛 `DataSourceException`；`YoutubeDiagnostics` 把库内部日志附到错误详情。
 - 仍待观察：android / ios 客户端是否被 YouTube 限流（PR #389 提到 403）。真机再失败时，错误详情里的“内部日志”一节会写明是哪个客户端、什么原因。
+
+## 限流处理（2026-12-20 真机日志：RequestLimitExceededException）
+
+- 库的重试次数写死，限流错误每个客户端仍会重试 3 次、只隔 500ms，三个客户端轮着来（被ban期间最多 9 次请求），无法配置。
+- 本仓库的处理：`YoutubeDiagnostics.onLog` 监听库内部日志，**一出现限流就中止在途解析**；随后进入冷却期，**冷却期内一个请求都不发**（列表和播放都直接返回可读提示）。连续触发时冷却时间翻倍：1 → 2 → 4 … 分钟，上限 30 分钟。
+- `TimeoutHttpClient` 统一限速：相邻请求至少间隔 500ms。
+- 首页：`HomeTabView` 只在自己是当前标签时才发第一次请求（`isCurrent` 由 `HomePage` 下发）。此前 TabBarView 预建相邻标签时会提前发一次搜索。
+- 界面只显示一句可读提示；完整异常和库内部日志通过“复制详情”按钮复制。
+- **自定义 HttpClient：已支持**（`YoutubeExplode(YoutubeHttpClient(...))`）。**认证 cookie 暂未做**：后续可选，继承 `YoutubeHttpClient` 覆盖 `headers` 加入 cookie 即可；本次不做账号登录。

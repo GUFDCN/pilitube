@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:pilitube/core/format_utils.dart';
 import 'package:pilitube/data/video_repository.dart';
 import 'package:pilitube/models/video_item.dart';
@@ -289,17 +290,29 @@ class _ErrorBox extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(error.message, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onErrorContainer)),
-          if (error.detail != null && error.detail!.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            SelectableText(
-              error.detail!,
-              style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: scheme.onErrorContainer, height: 1.5),
-            ),
-          ],
           const SizedBox(height: 10),
-          FilledButton.tonal(
-            onPressed: onRetry,
-            child: const Text('重试'),
+          Row(
+            children: [
+              FilledButton.tonal(
+                onPressed: onRetry,
+                child: const Text('重试'),
+              ),
+              // 完整异常与库内部日志不铺在页面上，需要时一键复制
+              if (error.detail != null && error.detail!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: error.fullText));
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('错误详情已复制'), behavior: SnackBarBehavior.floating),
+                    );
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  label: const Text('复制详情'),
+                ),
+              ],
+            ],
           ),
         ],
       ),

@@ -33,14 +33,12 @@ jobs:
         run: flutter pub get
 
       # 以下两步不阻塞打包：即使有告警 / 测试失败，APK 照常产出；但建议把红字日志修掉
-      # info 级提示（如 SDK 自带的弃用提醒）不算失败；warning / error 仍然会让这一步标红
+      # 基线已稳定：analyze 出现 warning / error、测试失败都直接阻断打包
       - name: 静态检查
         run: flutter analyze --no-fatal-infos
-        continue-on-error: true
 
       - name: 单元测试
         run: flutter test
-        continue-on-error: true
 
       - name: 打包 APK
         run: flutter build apk --release --split-per-abi

@@ -31,7 +31,7 @@ B 站风双列瀑布流的 YouTube 第三方客户端（Flutter，免 GMS，免�
 - **提交纪律**：小步独立提交；`git add` 精确到文件；禁止提交 `pubspec.lock` 之外的本地环境产物（`.flutter_tool_state`、`android/local.properties`、`GeneratedPluginRegistrant` 等）。
 - **测试**：所有测试禁止访问真实外网；新增网络依赖能力用注入假实现的方式测。
 - **CI**：`continue-on-error` 已关闭（自 `2d13a29`），analyze/test 失败即阻断。CI 固定 Flutter 3.50.3（受 `youtube_explode_dart` lock 约束 >=3.47）。
-- **禁做**：登录/token、倍速、手势全屏、后台播放、画中画、字幕、订阅/历史/评论、自动故障转移。
+- **禁做**：登录/token、倍速、手势全屏、后台播放、画中画、字幕、订阅/历史/评论。列表数据源之间不做自动切换。
 
 ## 本机环境速记（Windows）
 
@@ -54,3 +54,12 @@ B 站风双列瀑布流的 YouTube 第三方客户端（Flutter，免 GMS，免�
 - 首页：`HomeTabView` 只在自己是当前标签时才发第一次请求（`isCurrent` 由 `HomePage` 下发）。此前 TabBarView 预建相邻标签时会提前发一次搜索。
 - 界面只显示一句可读提示；完整异常和库内部日志通过“复制详情”按钮复制。
 - **自定义 HttpClient：已支持**（`YoutubeExplode(YoutubeHttpClient(...))`）。**认证 cookie 暂未做**：后续可选，继承 `YoutubeHttpClient` 覆盖 `headers` 加入 cookie 即可；本次不做账号登录。
+
+## 直连解析失效与降级（2026-12-20 真机日志：VideoUnavailableException）
+
+- 现象：库依次试 ANDROID → IOS → TVHTML5 三个客户端，全部返回“视频不可用”，而浏览器能播。即 youtube_explode_dart 2.5.3 的流解析已被 YouTube 的改动破坏（上游 #323 仍 open）。
+- 不能靠升级解决（已读 3.1.0 源码确认）：3.x 的签名解析只有 `DenoEJSSolver`，靠 `Process.start('deno')`，手机上没有该可执行文件。
+- 处理（符合 Gemini 提示词“Piped / Invidious 保留作备选降级”）：`YoutubeRepository.resolveStreams` 直连失败（非限流）后，自动依次用 Piped、Invidious 实例解析播放地址；播放页的“视频源”会标明“经 ××”。全部失败时提示一句话，detail 里汇总每一步原因。
+- 省请求：配置了备用时，库第一个客户端耗尽重试即中止直连转备用；直连连续失败 2 次后，30 分钟内直接走备用，不再直连。被限流时不走备用（按既有约定立即停止）。
+- 列表仍来自 YouTube 直连（搜索正常）；实例在设置页更换后即时生效。
+- 未验证项：真机网络下 Piped / Invidious 实例是否可达。若都不可达，页面会给出“备用实例也不可用”及各自原因。

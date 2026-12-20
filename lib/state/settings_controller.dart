@@ -95,7 +95,13 @@ class SettingsController extends ChangeNotifier {
       case DataSourceType.invidious:
         return InvidiousRepository(_invidiousInstance);
       case DataSourceType.youtube:
-        return YoutubeRepository();
+        // 直连解析播放地址失败时，自动降级到 Piped / Invidious 实例
+        return YoutubeRepository(
+          fallbacks: [
+            PipedRepository(_pipedInstance),
+            InvidiousRepository(_invidiousInstance),
+          ],
+        );
     }
   }
 }

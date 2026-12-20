@@ -39,6 +39,9 @@ class YoutubeRepository implements VideoRepository {
     this.requestTimeout = const Duration(seconds: 8),
     this.resolveTimeout = const Duration(seconds: 25),
     this.loadTimeout = const Duration(seconds: 25),
+    this.fallbacks = const [],
+    this.fallbackTimeout = const Duration(seconds: 15),
+    this.directPause = const Duration(minutes: 30),
     DateTime Function()? now,
   })  : _injectedLoader = loader,
         _injectedCandidatesLoader = candidatesLoader,
@@ -50,6 +53,15 @@ class YoutubeRepository implements VideoRepository {
 
   /// 时钟来源（单测可注入，用来验证冷却期的指数退避）
   final DateTime Function() _now;
+
+  /// 直连解析失败时的备选数据源（按顺序尝试，通常是 Piped → Invidious 实例）
+  final List<VideoRepository> fallbacks;
+
+  /// 每个备用数据源解析播放地址的时限
+  final Duration fallbackTimeout;
+
+  /// 直连连续失败后，暂停直连、直接走备用的时长
+  final Duration directPause;
 
   /// 相邻两次请求的最小间隔（避免高频访问触发限制）
   final Duration minInterval;
@@ -92,7 +104,17 @@ class YoutubeRepository implements VideoRepository {
   // 改不了它，只能从外面掐：库一报限流就中止当前解析，并进入冷却期，冷却期内一个请求都不发。
   DateTime? _limitedUntil;
   int _limitStrikes = 0;
-  Completer<void>? _abort;
+  Completer<Object>? _abort;
+
+  // ---- 直连失败后的降级 ----
+  int _directFailures = 0;
+  DateTime? _directPausedUntil;
+
+  /// 直连连续失败后，暂时不再直连（避免在明知失败的路径上反复请求、再次触发限流）
+  bool get _skipDirect {
+    final until = _directPausedUntil;
+    return until != null && _now().isBefore(until);
+  }
 
   static const Duration _baseCooldown = Duration(minutes: 1);
   static const Duration _maxCooldown = Duration(minutes: 30);
@@ -111,8 +133,7 @@ class YoutubeRepository implements VideoRepository {
     _limitStrikes = (_limitStrikes + 1).clamp(1, 10);
     final minutes = min(_baseCooldown.inMinutes * (1 << (_limitStrikes - 1)), _maxCooldown.inMinutes);
     _limitedUntil = _now().add(Duration(minutes: minutes));
-    final abort = _abort;
-    if (abort != null && !abort.isCompleted) abort.complete();
+    _abortWith(_abortedForRateLimit);
   }
 
   void _resetLimit() {
@@ -185,17 +206,18 @@ class YoutubeRepository implements VideoRepository {
     }
   }
 
-  /// 库一报限流就中止在途请求时抛出的内部标记
+  /// 库一报限流 / 直连失败就中止在途请求时用的内部标记
   static const Object _abortedForRateLimit = _RateLimitAbort();
+  static const Object _abortedDirectFailure = _DirectFailureAbort();
 
-  /// 整体时限 + 限流中止：到点或被限流都抛 [DataSourceException]，由界面展示，不会无限等待。
+  /// 整体时限 + 中止：到点、被限流或直连失败都立即结束，由界面展示，不会无限等待。
   /// 注意底层的请求不会被取消，只是结果不再被采用（它们各自还有 [requestTimeout] 兜底）。
   Future<T> _withTimeout<T>(Future<T> Function() work, Duration timeout, String timeoutMessage) async {
-    final abort = _abort = Completer<void>();
+    final abort = _abort = Completer<Object>();
     try {
       final result = await Future.any<T>([
         work(),
-        abort.future.then<T>((_) => throw _abortedForRateLimit),
+        abort.future.then<T>((reason) => throw reason),
       ]).timeout(timeout);
       _resetLimit();
       return result;
@@ -223,8 +245,21 @@ class YoutubeRepository implements VideoRepository {
     );
   }
 
+  void _abortWith(Object reason) {
+    final abort = _abort;
+    if (abort != null && !abort.isCompleted) abort.complete(reason);
+  }
+
   void _onLibraryLog(String logger, String message) {
-    if (YoutubeDiagnostics.mentionsRateLimit(message)) _onRateLimited();
+    if (YoutubeDiagnostics.mentionsRateLimit(message)) {
+      _onRateLimited();
+      return;
+    }
+    // 有备用数据源时：库的第一个客户端把重试耗尽仍失败，就不再等它试后面的客户端，
+    // 直接中止转去备用（每个客户端失败都要发 5 次请求，等下去既慢又容易被限流）。
+    if (fallbacks.isNotEmpty && message.contains('Failed to get stream manifest')) {
+      _abortWith(_abortedDirectFailure);
+    }
   }
 
   YoutubeExplode _createClient() {
@@ -302,21 +337,87 @@ class YoutubeRepository implements VideoRepository {
   Future<StreamSources> resolveStreams(String videoId) async {
     YoutubeDiagnostics.clear();
     if (isCoolingDown) throw _rateLimitError();
-    try {
-      final sources = await _withTimeout(() async {
-        await _throttle();
-        final candidates = await _candidatesLoader(videoId);
-        final sources = pickStreams(candidates);
-        if (sources == null) {
-          throw StateError('没有找到可播放的流（muxed=${candidates.muxed.length}, '
-              'videoOnly=${candidates.videoOnly.length}, audioOnly=${candidates.audioOnly.length}）');
-        }
+    final fallbacks = this.fallbacks;
+
+    // 直连连续失败过：这段时间内不再直连，直接走备用
+    DataSourceException directError;
+    if (_skipDirect && fallbacks.isNotEmpty) {
+      directError = DataSourceException(
+        'YouTube 直连解析暂不可用（此前连续失败，已暂停直连一段时间）',
+        null,
+        null,
+        '这段时间内直接使用备用实例解析播放地址',
+      );
+    } else {
+      try {
+        final sources = await _withTimeout(() async {
+          await _throttle();
+          final candidates = await _candidatesLoader(videoId);
+          final sources = pickStreams(candidates);
+          if (sources == null) {
+            throw StateError('没有找到可播放的流（muxed=${candidates.muxed.length}, '
+                'videoOnly=${candidates.videoOnly.length}, audioOnly=${candidates.audioOnly.length}）');
+          }
+          return sources;
+        }, resolveTimeout, '解析播放地址超时（超过 ${resolveTimeout.inSeconds} 秒）');
+        _directFailures = 0;
         return sources;
-      }, resolveTimeout, '解析播放地址超时（超过 ${resolveTimeout.inSeconds} 秒）');
-      return sources;
-    } catch (e) {
-      throw _toError(e, fallbackMessage: '解析 YouTube 播放地址失败');
+      } catch (e) {
+        final error = _toError(e, fallbackMessage: '解析 YouTube 播放地址失败');
+        // 被限流时按约定立即停止并提示，不再去碰任何解析
+        if (isCoolingDown || _isRateLimitError(e)) throw error;
+        _directFailures++;
+        if (_directFailures >= 2 && fallbacks.isNotEmpty) {
+          _directPausedUntil = _now().add(directPause);
+        }
+        directError = error;
+      }
     }
+    return await _resolveViaFallbacks(videoId, directError);
+  }
+
+  /// 直连失败后的降级：依次尝试备用数据源；全部失败时把每一步的原因汇总给出
+  Future<StreamSources> _resolveViaFallbacks(String videoId, DataSourceException directError) async {
+    final fallbacks = this.fallbacks;
+    if (fallbacks.isEmpty) throw directError;
+
+    final attempts = <String>[
+      '【YouTube 直连】${directError.message}',
+      _short(directError.detail),
+    ];
+    for (final fallback in fallbacks) {
+      try {
+        final sources = await fallback.resolveStreams(videoId).timeout(fallbackTimeout);
+        return StreamSources(
+          videoUrl: sources.videoUrl,
+          audioUrl: sources.audioUrl,
+          note: '${sources.note}（经 ${fallback.name}）',
+        );
+      } catch (e) {
+        DataSourceException error;
+        if (e is DataSourceException) {
+          error = e;
+        } else if (e is TimeoutException) {
+          error = DataSourceException('连接超时', null, e, '超过 ${fallbackTimeout.inSeconds} 秒没有响应');
+        } else {
+          error = toDataSourceException(e, fallbackMessage: '备用实例解析失败');
+        }
+        attempts.add('【${fallback.name}】${error.message}');
+        attempts.add(_short(error.detail));
+      }
+    }
+    throw DataSourceException(
+      'YouTube 直连解析失败，备用实例也不可用',
+      null,
+      null,
+      attempts.join('\n'),
+    );
+  }
+
+  /// 详情过长时截断，避免汇总里堆满堆栈
+  static String _short(String? text, [int max = 400]) {
+    if (text == null || text.isEmpty) return '';
+    return text.length <= max ? text : '${text.substring(0, max)}…（已截断）';
   }
 
   Future<StreamCandidates> _liveCandidatesLoader(String videoId) async {
@@ -363,4 +464,12 @@ class _RateLimitAbort implements Exception {
 
   @override
   String toString() => '检测到限流，已中止本次请求';
+}
+
+/// [YoutubeRepository] 在直连解析失败、中止在途请求转去备用数据源时使用的内部标记
+class _DirectFailureAbort implements Exception {
+  const _DirectFailureAbort();
+
+  @override
+  String toString() => '直连解析失败，已中止并转去备用数据源';
 }

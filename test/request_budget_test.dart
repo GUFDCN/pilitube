@@ -202,6 +202,114 @@ void main() {
     });
   });
 
+  group('直连失败后降级到备用数据源', () {
+    /// 假的备用数据源（模拟 Piped / Invidious 实例）
+    late _FakeFallback piped;
+    late _FakeFallback invidious;
+
+    setUp(() {
+      piped = _FakeFallback('Piped');
+      invidious = _FakeFallback('Invidious');
+    });
+
+    YoutubeRepository repoWith(Future<StreamCandidates> Function(String) loader, {_Clock? clock}) => YoutubeRepository(
+          loader: (_, __) async => const YoutubePage([], hasMore: false),
+          candidatesLoader: loader,
+          minInterval: Duration.zero,
+          resolveTimeout: const Duration(seconds: 2),
+          fallbackTimeout: const Duration(seconds: 2),
+          now: (clock ?? _Clock()).call,
+          fallbacks: [piped, invidious],
+        );
+
+    test('直连拿不到流 → 自动改用 Piped 解析播放地址，并标明来源', () async {
+      piped.result = _ok;
+      final sources = await repoWith((_) async => throw VideoUnavailableException('unavailable')).resolveStreams('v1');
+      expect(sources.videoUrl, 'https://v/m');
+      expect(sources.note, contains('经 Piped'));
+      expect(invidious.calls, 0, reason: '第一个备用成功就不再试下一个');
+      expect(piped.lastVideoId, 'v1');
+    });
+
+    test('Piped 也不行 → 再试 Invidious', () async {
+      invidious.result = _ok;
+      final sources = await repoWith((_) async => throw VideoUnavailableException('unavailable')).resolveStreams('v1');
+      expect(sources.note, contains('经 Invidious'));
+      expect(piped.calls, 1);
+    });
+
+    test('直连和备用全部失败：一句话提示 + 每一步的原因都在 detail 里', () async {
+      final error = await _capture(
+        repoWith((_) async => throw VideoUnavailableException('unavailable')).resolveStreams('v1'),
+      );
+      expect(error.message, 'YouTube 直连解析失败，备用实例也不可用');
+      expect(error.detail, contains('【YouTube 直连】'));
+      expect(error.detail, contains('【Piped】'));
+      expect(error.detail, contains('【Invidious】'));
+    });
+
+    test('有备用时：库第一个客户端耗尽重试就中止直连，立刻转备用，不等后面的客户端', () async {
+      piped.result = _ok;
+      final watch = Stopwatch()..start();
+      final sources = await repoWith((_) {
+        Logger('YoutubeExplode.Streams').severe('Failed to get stream manifest for video v1 with client: ANDROID.');
+        return _never<StreamCandidates>(''); // 库随后还会去试别的客户端，这里让它挂住
+      }).resolveStreams('v1');
+      expect(sources.videoUrl, 'https://v/m');
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+
+    test('没有备用时不会提前中止：直连仍按库的完整流程走', () async {
+      final repo = YoutubeRepository(
+        loader: (_, __) async => const YoutubePage([], hasMore: false),
+        candidatesLoader: (_) async {
+          Logger('YoutubeExplode.Streams').severe('Failed to get stream manifest for video v1 with client: ANDROID.');
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          return _ok; // 后面的客户端成功了
+        },
+        minInterval: Duration.zero,
+      );
+      expect((await repo.resolveStreams('v1')).videoUrl, 'https://v/m');
+    });
+
+    test('直连连续失败 2 次后，接下来直接走备用，不再发直连请求', () async {
+      final clock = _Clock();
+      var directCalls = 0;
+      final repo = repoWith((_) async {
+        directCalls++;
+        throw VideoUnavailableException('unavailable');
+      }, clock: clock);
+      await _capture(repo.resolveStreams('v1'));
+      await _capture(repo.resolveStreams('v2'));
+      expect(directCalls, 2);
+
+      piped.result = _ok;
+      await repo.resolveStreams('v3');
+      expect(directCalls, 2, reason: '暂停期内不再直连');
+      expect(piped.calls, 3);
+
+      // 暂停期过后恢复直连尝试
+      clock.now = clock.now.add(const Duration(minutes: 31));
+      await repo.resolveStreams('v4');
+      expect(directCalls, 3);
+    });
+
+    test('被限流时不走备用：按约定立即停止并提示', () async {
+      final error = await _capture(
+        repoWith((_) async => throw RequestLimitExceededException('limited')).resolveStreams('v1'),
+      );
+      expect(error.message, _limitedMessage);
+      expect(piped.calls, 0);
+      expect(invidious.calls, 0);
+    });
+
+    test('直连成功时不碰备用', () async {
+      final sources = await repoWith((_) async => _ok).resolveStreams('v1');
+      expect(sources.note, isNot(contains('经')));
+      expect(piped.calls, 0);
+    });
+  });
+
   group('界面只展示简短错误', () {
     testWidgets('播放页：限流提示一句话；详细日志要点“复制详情”才复制走', (tester) async {
       final copied = <String>[];
@@ -243,6 +351,38 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   });
+}
+
+/// 假的备用数据源（模拟 Piped / Invidious 实例）
+class _FakeFallback extends VideoRepository {
+  _FakeFallback(this.name);
+
+  @override
+  final String name;
+
+  StreamCandidates? result;
+  int calls = 0;
+  String? lastVideoId;
+
+  @override
+  Future<FeedPage> fetchFeed({
+    required String? keyword,
+    required int page,
+    String? cursor,
+    bool forceRefresh = false,
+  }) async =>
+      const FeedPage([]);
+
+  @override
+  Future<StreamSources> resolveStreams(String videoId) async {
+    calls++;
+    lastVideoId = videoId;
+    final sources = result == null ? null : pickStreams(result!);
+    if (sources == null) {
+      throw DataSourceException('该实例解析失败', null, null, 'HTTP 500 来自 ${name}实例');
+    }
+    return sources;
+  }
 }
 
 /// 立刻返回 200 的网络客户端

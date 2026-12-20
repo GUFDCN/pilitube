@@ -49,7 +49,7 @@ class YoutubeDiagnostics {
     _subscription ??= Logger.root.onRecord.listen((record) {
       if (!record.loggerName.startsWith('YoutubeExplode')) return;
       if (record.level < Level.WARNING) return;
-      final message = record.message?.toString().trim() ?? '';
+      final message = record.message.toString().trim();
       if (message.isEmpty) return;
       _recent.addLast('${record.loggerName.split('.').last}: $message');
       while (_recent.length > _capacity) {

@@ -38,3 +38,10 @@ B 站风双列瀑布流的 YouTube 第三方客户端（Flutter，免 GMS，免�
 - Flutter 3.50.3 在 `D:\dev\flutter`（需镜像 `PUB_HOSTED_URL=https://pub.flutter-io.cn`、`FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`）。
 - 本机 hosts 把 `github.com`/`api.github.com` 指到 `127.0.0.1`，命令行访问 GitHub API 用 `curl --resolve api.github.com:443:20.205.243.168`（IP 可能变，重新 nslookup 即可），读日志用 git 存的凭据 `git credential fill`。
 - 用户自己执行不了也没关系：改动方负责 push 与盯 CI，git 命令给用户或经确认后代执行。
+
+## 已知问题（2026-12-20 真机排查）
+
+- **youtube_explode_dart 锁定 2.5.3**（pubspec 精确版本）。不升 3.x：3.0.0 起签名解析改用外部 Deno 运行时（changelog：“Implement deno js signature solver / Allow specifying deno path”），手机上不可用；且 changelog 未修下面两个问题。
+- **库自身没有网络超时**，且失败后静默多重试（每客户端 5 次，依次 android → ios → tv），真机表现为“正在解析播放地址…”无限转圈。上游 issue #323（视频可播却报 VideoUnavailableException）、#378 仍为 open。
+- 修复方式（本仓库）：`TimeoutHttpClient` 注入（单请求 8 秒）+ 整体时限（解析 / 列表 25 秒、播放器 open 30 秒），到点必抛 `DataSourceException`；`YoutubeDiagnostics` 把库内部日志附到错误详情。
+- 仍待观察：android / ios 客户端是否被 YouTube 限流（PR #389 提到 403）。真机再失败时，错误详情里的“内部日志”一节会写明是哪个客户端、什么原因。

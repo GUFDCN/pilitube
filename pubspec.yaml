@@ -26,7 +26,11 @@ dependencies:
   # Android 原生库：
   media_kit_libs_android_video: ^1.3.6
   # ================== 备选免登录解析（保留）==================
-  youtube_explode_dart: ^2.3.1
+  # 锁定精确版本：3.x 起签名解析依赖外部 Deno 运行时，手机上不可用
+  youtube_explode_dart: 2.5.3
+  # 给 youtube_explode_dart 注入带超时的网络客户端、读取它的内部日志（修复“解析播放地址无限转圈”）
+  http: ^1.2.0
+  logging: ^1.2.0
 
 dev_dependencies:
   flutter_test:

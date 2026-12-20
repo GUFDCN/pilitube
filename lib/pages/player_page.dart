@@ -21,11 +21,15 @@ class PlayerPage extends StatefulWidget {
     required this.item,
     this.engineFactory,
     this.resolver,
+    this.openTimeout = const Duration(seconds: 30),
   });
 
   final VideoItem item;
   final PlaybackEngine Function()? engineFactory;
   final Future<StreamSources> Function(String videoId)? resolver;
+
+  /// 播放器打开地址的时限；到点仍无结果就报错，不让页面无限转圈
+  final Duration openTimeout;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -80,11 +84,23 @@ class _PlayerPageState extends State<PlayerPage> {
     try {
       final sources = await _resolve(widget.item.id);
       if (!mounted) return;
-      await _engine.open(sources);
+      // 两个环节都有时限：解析地址（数据源内部兜底）+ 打开播放器（这里兜底）
+      await _engine.open(sources).timeout(widget.openTimeout);
       if (!mounted) return;
       setState(() {
         _loading = false;
         _sources = sources;
+      });
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = DataSourceException(
+          '播放器打开超时（超过 ${widget.openTimeout.inSeconds} 秒）',
+          null,
+          null,
+          '地址已解析成功，但播放器没有在时限内开始播放；可能是地址已失效或网络过慢',
+        );
       });
     } catch (e) {
       if (!mounted) return;

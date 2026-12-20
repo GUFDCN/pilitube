@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 import 'package:pilitube/data/video_repository.dart';
+import 'package:pilitube/data/youtube_diagnostics.dart';
 import 'package:pilitube/models/video_item.dart';
 
 /// 一页 YouTube 搜索结果（已映射为 [VideoItem]）。
@@ -32,6 +35,9 @@ class YoutubeRepository implements VideoRepository {
     this.minInterval = const Duration(milliseconds: 1200),
     this.cacheTtl = const Duration(minutes: 3),
     this.maxPages = 10,
+    this.requestTimeout = const Duration(seconds: 8),
+    this.resolveTimeout = const Duration(seconds: 25),
+    this.loadTimeout = const Duration(seconds: 25),
   })  : _injectedLoader = loader,
         _injectedCandidatesLoader = candidatesLoader;
 
@@ -43,6 +49,15 @@ class YoutubeRepository implements VideoRepository {
 
   /// 每个关键词最多翻多少页，到了就当“到底”，避免无限请求
   final int maxPages;
+
+  /// 单个网络请求的上限。库自带的客户端没有超时，必须注入（见 [TimeoutHttpClient]）
+  final Duration requestTimeout;
+
+  /// 解析播放地址的整体上限；超过就报错，绝不能无限转圈
+  final Duration resolveTimeout;
+
+  /// 加载列表（搜索 / 翻页）的整体上限
+  final Duration loadTimeout;
 
   final YoutubePageLoader? _injectedLoader;
   late final YoutubePageLoader _loader = _injectedLoader ?? _liveLoader;
@@ -75,12 +90,53 @@ class YoutubeRepository implements VideoRepository {
     final query = keyword == null || keyword.trim().isEmpty ? homeKeyword : keyword.trim();
     final targetPage = page < 1 ? 1 : page;
     try {
-      if (targetPage == 1) return await _firstPage(query, forceRefresh: forceRefresh);
-      return await _nextPage(query, targetPage, cursor);
+      // 列表请求同样可能卡在库里（它没有超时），这里兜住整体时限
+      final feed = await _withTimeout(() async {
+        if (targetPage == 1) return await _firstPage(query, forceRefresh: forceRefresh);
+        return await _nextPage(query, targetPage, cursor);
+      }, loadTimeout, '加载 YouTube 列表超时（超过 ${loadTimeout.inSeconds} 秒）');
+      return feed;
     } catch (e) {
       // 保留异常类型与原文，界面上直接能看到具体原因
-      throw toDataSourceException(e, fallbackMessage: '加载 YouTube 视频失败');
+      throw _withDiagnostics(toDataSourceException(e, fallbackMessage: '加载 YouTube 视频失败'));
     }
+  }
+
+  /// 整体时限：到点抛 [DataSourceException]，由界面展示，不会无限等待。
+  /// 注意底层的请求不会被取消，只是结果不再被采用（它们各自还有 [requestTimeout] 兜底）。
+  Future<T> _withTimeout<T>(Future<T> Function() work, Duration timeout, String timeoutMessage) async {
+    try {
+      return await work().timeout(timeout);
+    } on TimeoutException {
+      throw DataSourceException(
+        timeoutMessage,
+        null,
+        null,
+        '耗时上限：${timeout.inSeconds} 秒；单个请求上限：${requestTimeout.inSeconds} 秒',
+      );
+    }
+  }
+
+  /// 把库内部日志（哪个客户端失败、原因）附到错误详情后面，排查时不用抓日志
+  DataSourceException _withDiagnostics(DataSourceException error) {
+    final lines = YoutubeDiagnostics.recent();
+    if (lines.isEmpty) return error;
+    final base = error.detail;
+    return DataSourceException(
+      error.message,
+      error.statusCode,
+      error.cause,
+      [
+        if (base != null && base.isNotEmpty) base,
+        '—— youtube_explode_dart 内部日志（最近 ${lines.length} 条）——',
+        ...lines,
+      ].join('\n'),
+    );
+  }
+
+  YoutubeExplode _createClient() {
+    YoutubeDiagnostics.attach();
+    return YoutubeExplode(YoutubeHttpClient(TimeoutHttpClient(requestTimeout: requestTimeout)));
   }
 
   Future<FeedPage> _firstPage(String query, {required bool forceRefresh}) async {
@@ -138,7 +194,7 @@ class YoutubeRepository implements VideoRepository {
   }
 
   Future<YoutubePage> _liveLoader(String query, Object? previous) async {
-    final client = _liveClient ??= YoutubeExplode();
+    final client = _liveClient ??= _createClient();
     final VideoSearchList? list = previous is VideoSearchList
         ? await previous.nextPage()
         : await client.search.search(query, filter: TypeFilters.video);
@@ -146,25 +202,28 @@ class YoutubeRepository implements VideoRepository {
     return YoutubePage(list.map(_toVideoItem).toList(), hasMore: true, handle: list);
   }
 
-  /// 解析播放直链。失败时保留异常原文（库的解析报错、网络错误都会原样带到 detail）
+  /// 解析播放直链。有整体时限；失败时保留异常原文（库的解析报错、网络错误都会带到 detail）。
   @override
   Future<StreamSources> resolveStreams(String videoId) async {
+    YoutubeDiagnostics.clear();
     try {
-      await _throttle();
-      final candidates = await _candidatesLoader(videoId);
-      final sources = pickStreams(candidates);
-      if (sources == null) {
-        throw StateError('没有找到可播放的流（muxed=${candidates.muxed.length}, '
-            'videoOnly=${candidates.videoOnly.length}, audioOnly=${candidates.audioOnly.length}）');
-      }
-      return sources;
+      return await _withTimeout(() async {
+        await _throttle();
+        final candidates = await _candidatesLoader(videoId);
+        final sources = pickStreams(candidates);
+        if (sources == null) {
+          throw StateError('没有找到可播放的流（muxed=${candidates.muxed.length}, '
+              'videoOnly=${candidates.videoOnly.length}, audioOnly=${candidates.audioOnly.length}）');
+        }
+        return sources;
+      }, resolveTimeout, '解析播放地址超时（超过 ${resolveTimeout.inSeconds} 秒）');
     } catch (e) {
-      throw toDataSourceException(e, fallbackMessage: '解析 YouTube 播放地址失败');
+      throw _withDiagnostics(toDataSourceException(e, fallbackMessage: '解析 YouTube 播放地址失败'));
     }
   }
 
   Future<StreamCandidates> _liveCandidatesLoader(String videoId) async {
-    final client = _liveClient ??= YoutubeExplode();
+    final client = _liveClient ??= _createClient();
     final manifest = await client.videos.streams.getManifest(VideoId(videoId));
     String labelOf(VideoStreamInfo info) {
       final height = info.videoResolution.height;

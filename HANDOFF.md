@@ -21,7 +21,7 @@ B 站风双列瀑布流的 YouTube 第三方客户端（Flutter，免 GMS，免�
 
 1. [x] 数据源：`youtube_explode_dart` 默认主源（`ebcc396`）。**已记录限制：该库无 trending 接口，"推荐"标签用固定关键词搜索代替（当前 `music`），真实热门留待后续迭代，Gemini 评审有条件通过。**
 2. [x] 错误透出（`28f6297`）。
-3. [~] 播放器：media_kit 替换播放页占位；播放/暂停、进度拖拽、dispose 释放。
+3. [x] 播放器：media_kit 替换播放页占位；播放/暂停、进度拖拽、dispose 释放。接口 `VideoRepository.resolveStreams`（YouTube / Piped / Invidious 已实现，Mock 不支持）；播放页依赖 `lib/player/playback_engine.dart` 抽象，单测用假引擎。**待真机实测**：能否播放、音画同步（分离流靠 mpv 的 `audio-files` 挂音轨）、来回进出无泄漏、拖拽、错误详情。
 4. [ ] url_launcher"在外部/官方 App 打开"按钮（播放页）。
 5. [ ] CI 断言拆 ABI 产物各含 `libmpv.so`。
 

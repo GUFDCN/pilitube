@@ -6,7 +6,7 @@ import 'package:pilitube/models/video_item.dart';
 /// 内置演示数据源：无网络也能预览双列 UI。
 /// 联调真实数据时在设置里切到 Piped / Invidious 即可（接口抽象已就位）。
 /// 缩略图来自 picsum.photos 占位服务，需要联网；离线时卡片显示占位图。
-class MockRepository implements VideoRepository {
+class MockRepository extends VideoRepository {
   static const List<String> _titles = [
     '【4K】第一视角漫步东京夜景 沉浸式街头氛围',
     '为什么程序员都喜欢用暗色主题？',

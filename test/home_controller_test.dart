@@ -18,7 +18,7 @@ VideoItem _item(String id) => VideoItem(
     );
 
 /// 第一页正常、翻页必定失败的仓库，用于验证失败后的状态
-class _FlakyRepository implements VideoRepository {
+class _FlakyRepository extends VideoRepository {
   int calls = 0;
 
   @override
@@ -38,7 +38,7 @@ class _FlakyRepository implements VideoRepository {
 }
 
 /// 翻页请求需要手动放行的仓库，用来制造“翻页在途时下拉刷新”
-class _SlowPagingRepository implements VideoRepository {
+class _SlowPagingRepository extends VideoRepository {
   final Completer<FeedPage> pageCompleter = Completer<FeedPage>();
 
   @override
@@ -153,7 +153,7 @@ void main() {
 }
 
 /// 任何请求都失败的仓库
-class _AlwaysFailRepository implements VideoRepository {
+class _AlwaysFailRepository extends VideoRepository {
   @override
   String get name => 'always-fail';
 
@@ -176,7 +176,7 @@ DioException _httpError(int status, String path) => DioException(
     );
 
 /// 首屏就返回 HTTP 错误的仓库
-class _StatusFailRepository implements VideoRepository {
+class _StatusFailRepository extends VideoRepository {
   _StatusFailRepository(this.status);
 
   final int status;
@@ -196,7 +196,7 @@ class _StatusFailRepository implements VideoRepository {
 }
 
 /// 第一页正常、翻页返回 HTTP 错误的仓库
-class _StatusFailOnPagingRepository implements VideoRepository {
+class _StatusFailOnPagingRepository extends VideoRepository {
   @override
   String get name => 'status-paging';
 

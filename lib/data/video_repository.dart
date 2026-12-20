@@ -96,6 +96,93 @@ abstract class VideoRepository {
     String? cursor,
     bool forceRefresh = false,
   });
+
+  /// 解析某个视频的播放直链。
+  /// 默认实现表示该数据源不支持播放（如 Mock）；真实数据源各自覆盖。
+  Future<StreamSources> resolveStreams(String videoId) async {
+    throw DataSourceException(
+      '当前数据源不支持在线播放',
+      null,
+      null,
+      '数据源「$name」没有实现播放地址解析，请在设置里切换到 YouTube 直连 / Piped / Invidious',
+    );
+  }
+}
+
+/// 一条候选流的原始信息（各数据源解析后统一成它）
+class StreamCandidate {
+  const StreamCandidate(this.url, {this.bitrate = 0, this.label = ''});
+
+  final String url;
+
+  /// 码率（bit/s）；数据源没给时为 0
+  final int bitrate;
+
+  /// 描述（如 720p / audio only），只用于排查
+  final String label;
+}
+
+/// 某个视频的全部候选流，按“是否同时含音轨”分三类
+class StreamCandidates {
+  const StreamCandidates({
+    this.muxed = const [],
+    this.videoOnly = const [],
+    this.audioOnly = const [],
+  });
+
+  /// 音视频合一（通常画质有限）
+  final List<StreamCandidate> muxed;
+  final List<StreamCandidate> videoOnly;
+  final List<StreamCandidate> audioOnly;
+}
+
+/// 最终选定的播放地址：[videoUrl] 必有；音视频分离时 [audioUrl] 另给
+class StreamSources {
+  const StreamSources({required this.videoUrl, this.audioUrl, required this.note});
+
+  final String videoUrl;
+  final String? audioUrl;
+
+  /// 选流说明（排查用，会显示在界面上）
+  final String note;
+
+  bool get isMuxed => audioUrl == null;
+}
+
+/// 从候选流里挑播放组合。
+///
+/// 优先音视频合一的流（最稳，不会音画不同步）；只有分离流明显更清晰时才改用
+/// “视频流 + 独立音轨”。[pickStreams] 是纯函数，便于单测。
+StreamSources? pickStreams(StreamCandidates candidates) {
+  StreamCandidate? best(List<StreamCandidate> list) {
+    StreamCandidate? result;
+    for (final item in list) {
+      if (item.url.isEmpty) continue;
+      if (result == null || item.bitrate > result.bitrate) result = item;
+    }
+    return result;
+  }
+
+  final muxed = best(candidates.muxed);
+  final video = best(candidates.videoOnly);
+  final audio = best(candidates.audioOnly);
+  if (muxed != null) {
+    final separateAvailable = video != null && audio != null;
+    // 码率未知（为 0）时不做比较，直接认为分离流更清晰（自适应流通常如此）
+    final separateBetter = separateAvailable &&
+        (video.bitrate <= 0 || video.bitrate > muxed.bitrate * 1.5);
+    if (!separateBetter) {
+      return StreamSources(videoUrl: muxed.url, note: '音视频合一 · ${muxed.label}');
+    }
+  }
+  if (video != null && audio != null) {
+    return StreamSources(
+      videoUrl: video.url,
+      audioUrl: audio.url,
+      note: '视频流 ${video.label} + 独立音轨',
+    );
+  }
+  return null;
 }
 
 /// 将底层异常翻译为友好提示（UI 直接展示 message）。

@@ -55,6 +55,45 @@ class PipedRepository implements VideoRepository {
     }
   }
 
+  /// 解析播放直链：GET /streams/{id}
+  @override
+  Future<StreamSources> resolveStreams(String videoId) async {
+    try {
+      final data = await HttpClient.instance.getJson('$baseUrl/streams/$videoId');
+      final sources = pickStreams(parseStreamCandidates(data));
+      if (sources == null) throw StateError('Piped 实例没有返回可播放的流');
+      return sources;
+    } on DataSourceException {
+      rethrow;
+    } catch (error) {
+      throw toDataSourceException(error, fallbackMessage: '解析播放地址失败');
+    }
+  }
+
+  /// 把 /streams/{id} 的返回体整理成候选流（纯函数，便于单测）
+  @visibleForTesting
+  StreamCandidates parseStreamCandidates(dynamic raw) {
+    final muxed = <StreamCandidate>[];
+    final videoOnly = <StreamCandidate>[];
+    final audioOnly = <StreamCandidate>[];
+    for (final entry in asList(asMap(raw)['formatStreams'])) {
+      if (entry is! Map) continue;
+      final url = _https(entry['url']?.toString()) ?? '';
+      if (url.isEmpty) continue;
+      final candidate = StreamCandidate(
+        url,
+        bitrate: toNonNegativeInt(entry['bitrate']),
+        label: entry['quality']?.toString() ?? entry['mimeType']?.toString() ?? '',
+      );
+      if (entry['videoOnly'] == true) {
+        videoOnly.add(candidate);
+      } else {
+        muxed.add(candidate);
+      }
+    }
+    return StreamCandidates(muxed: muxed, videoOnly: videoOnly, audioOnly: audioOnly);
+  }
+
   /// 解析 trending（直接是数组）或搜索结果的 items 字段，过滤掉非视频条目
   @visibleForTesting
   List<VideoItem> parseItems(dynamic raw) {

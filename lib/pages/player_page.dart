@@ -1,40 +1,174 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:pilitube/core/format_utils.dart';
+import 'package:pilitube/data/video_repository.dart';
 import 'package:pilitube/models/video_item.dart';
+import 'package:pilitube/player/playback_engine.dart';
+import 'package:pilitube/state/settings_controller.dart';
+import 'package:provider/provider.dart';
 
-/// 播放页（MVP 占位）：本阶段先打通「双列浏览 → 跳转播放页」的路由链路。
-/// 第二阶段在此接入 media_kit，通过 Piped / Invidious 实例获取视频直链后播放。
-class PlayerPage extends StatelessWidget {
-  const PlayerPage({super.key, required this.item});
+/// 播放页：进入后向当前数据源解析直链，再用 media_kit 播放。
+///
+/// - 播放 / 暂停、拖拽进度
+/// - 退出页面（dispose）时释放播放器
+/// - 解析失败、播放报错都在页面上显示具体原因（复用 [DataSourceException.detail]）
+///
+/// [engineFactory] 与 [resolver] 默认取真实实现；单测可注入假实现，不碰 libmpv 和网络。
+class PlayerPage extends StatefulWidget {
+  const PlayerPage({
+    super.key,
+    required this.item,
+    this.engineFactory,
+    this.resolver,
+  });
 
   final VideoItem item;
+  final PlaybackEngine Function()? engineFactory;
+  final Future<StreamSources> Function(String videoId)? resolver;
+
+  @override
+  State<PlayerPage> createState() => _PlayerPageState();
+}
+
+class _PlayerPageState extends State<PlayerPage> {
+  late final PlaybackEngine _engine;
+  late final Future<StreamSources> Function(String videoId) _resolve;
+  final List<StreamSubscription<void>> _subscriptions = [];
+
+  bool _loading = true;
+  bool _playing = false;
+  bool _buffering = false;
+  bool _dragging = false;
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  Duration _dragPosition = Duration.zero;
+  StreamSources? _sources;
+  DataSourceException? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _engine = (widget.engineFactory ?? MediaKitPlaybackEngine.new)();
+    _resolve = widget.resolver ??
+        (videoId) => context.read<SettingsController>().repository.resolveStreams(videoId);
+    _listen(_engine.position, (Duration value) => _position = value);
+    _listen(_engine.duration, (Duration value) => _duration = value);
+    _listen(_engine.playing, (bool value) => _playing = value);
+    _listen(_engine.buffering, (bool value) => _buffering = value);
+    _subscriptions.add(_engine.errors.listen((text) {
+      // mpv 把警告也走 error 流；空消息和已释放后的消息不处理
+      if (!mounted || text.trim().isEmpty || _error != null) return;
+      setState(() => _error = DataSourceException('播放出错', null, null, text));
+    }));
+    _open();
+  }
+
+  void _listen<T>(Stream<T> stream, void Function(T value) onUpdate) {
+    _subscriptions.add(stream.listen((value) {
+      onUpdate(value);
+      if (mounted) setState(() {});
+    }));
+  }
+
+  /// 解析直链并开始播放；失败时把具体原因留在页面上，不清空已有画面
+  Future<void> _open() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final sources = await _resolve(widget.item.id);
+      if (!mounted) return;
+      await _engine.open(sources);
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _sources = sources;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = toDataSourceException(e, fallbackMessage: '打开视频失败');
+      });
+    }
+  }
+
+  Future<void> _togglePlay() async {
+    try {
+      if (_playing) {
+        await _engine.pause();
+      } else {
+        await _engine.play();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = toDataSourceException(e, fallbackMessage: '操作失败'));
+    }
+  }
+
+  Future<void> _seekTo(Duration target) async {
+    setState(() {
+      _position = target;
+      _dragging = false;
+    });
+    try {
+      await _engine.seek(target);
+    } catch (e) {
+      if (mounted) setState(() => _error = toDataSourceException(e, fallbackMessage: '跳转失败'));
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final subscription in _subscriptions) {
+      subscription.cancel();
+    }
+    // 页面退出即释放：每个播放页持有自己的播放器，重复进出不会残留
+    _engine.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final timeText = formatRelativeTime(item.publishedAt, item.publishedText);
+    final timeText = formatRelativeTime(widget.item.publishedAt, widget.item.publishedText);
     final metaText = timeText.isEmpty
-        ? '${formatCount(item.viewCount)}次观看'
-        : '${formatCount(item.viewCount)}次观看 · $timeText';
+        ? '${formatCount(widget.item.viewCount)}次观看'
+        : '${formatCount(widget.item.viewCount)}次观看 · $timeText';
+    final error = _error;
+    final duration = _duration;
+    final shownPosition = _dragging ? _dragPosition : _position;
     return Scaffold(
       appBar: AppBar(title: const Text('播放页')),
       body: ListView(
         children: [
-          // 播放器占位区（保持 16:9，后续替换为 media_kit 的 Video 组件）
+          // 画面区（保持 16:9）
           AspectRatio(
             aspectRatio: 16 / 9,
-            child: Container(
+            child: ColoredBox(
               color: Colors.black,
-              alignment: Alignment.center,
-              child: const Column(
-                mainAxisSize: MainAxisSize.min,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  Icon(Icons.play_circle_fill_rounded, size: 56, color: Color(0xB3FFFFFF)),
-                  SizedBox(height: 10),
-                  Text(
-                    '播放器占位 · 第二阶段接入 media_kit',
-                    style: TextStyle(fontSize: 12, color: Color(0x99FFFFFF)),
-                  ),
+                  _engine.buildVideo(context),
+                  if (_loading)
+                    const ColoredBox(
+                      color: Color(0x99000000),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CircularProgressIndicator(color: Colors.white),
+                            SizedBox(height: 12),
+                            Text('正在解析播放地址…',
+                                style: TextStyle(fontSize: 12, color: Colors.white70)),
+                          ],
+                        ),
+                      ),
+                    )
+                  else if (_buffering)
+                    const Center(child: CircularProgressIndicator(color: Colors.white)),
                 ],
               ),
             ),
@@ -45,7 +179,7 @@ class PlayerPage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  item.title,
+                  widget.item.title,
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.4),
                 ),
                 const SizedBox(height: 12),
@@ -53,7 +187,7 @@ class PlayerPage extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        item.channelName,
+                        widget.item.channelName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 13, color: scheme.primary),
@@ -71,26 +205,85 @@ class PlayerPage extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 14),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(8),
+                if (error != null) ...[
+                  _ErrorBox(error: error, onRetry: _open),
+                ] else if (!_loading) ...[
+                  // 控制条：播放/暂停 + 进度拖拽
+                  Row(
+                    children: [
+                      IconButton(
+                        tooltip: _playing ? '暂停' : '播放',
+                        onPressed: _togglePlay,
+                        icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                      ),
+                      Text(_fmt(shownPosition), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                      Expanded(
+                        child: Slider(
+                          value: shownPosition.inMilliseconds.toDouble().clamp(
+                                0,
+                                duration.inMilliseconds <= 0 ? 1.0 : duration.inMilliseconds.toDouble(),
+                              ),
+                          max: duration.inMilliseconds <= 0 ? 1.0 : duration.inMilliseconds.toDouble(),
+                          onChanged: duration <= Duration.zero
+                              ? null
+                              : (value) => setState(() {
+                                    _dragging = true;
+                                    _dragPosition = Duration(milliseconds: value.round());
+                                  }),
+                          onChangeEnd: duration <= Duration.zero ? null : (value) => _seekTo(Duration(milliseconds: value.round())),
+                        ),
+                      ),
+                      Text(_fmt(duration), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ],
                   ),
-                  child: const Text(
-                    'MVP 占位说明：当前阶段先打通「双列浏览 → 跳转播放页」的路由链路。\n'
-                    '播放联调时将在本页通过 Piped / Invidious 实例获取视频直链，'
-                    '并用 media_kit（libmpv 内核，免 GMS）渲染播放。',
-                    style: TextStyle(fontSize: 12, height: 1.7),
+                  Text(
+                    '视频源：${_sources?.note ?? ''}',
+                    style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Text('videoId: ${item.id}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                const SizedBox(height: 4),
-                Text('https://youtu.be/${item.id}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                ],
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _fmt(Duration value) => formatDuration(value.inSeconds);
+}
+
+/// 错误展示：一句话原因 + 可长按复制的排查细节 + 重试
+class _ErrorBox extends StatelessWidget {
+  const _ErrorBox({required this.error, required this.onRetry});
+
+  final DataSourceException error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.errorContainer,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(error.message, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: scheme.onErrorContainer)),
+          if (error.detail != null && error.detail!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            SelectableText(
+              error.detail!,
+              style: TextStyle(fontSize: 11, fontFamily: 'monospace', color: scheme.onErrorContainer, height: 1.5),
+            ),
+          ],
+          const SizedBox(height: 10),
+          FilledButton.tonal(
+            onPressed: onRetry,
+            child: const Text('重试'),
           ),
         ],
       ),

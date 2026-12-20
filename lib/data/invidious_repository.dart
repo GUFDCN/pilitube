@@ -46,6 +46,53 @@ class InvidiousRepository implements VideoRepository {
     }
   }
 
+  /// 解析播放直链：GET /api/v1/videos/{id}
+  @override
+  Future<StreamSources> resolveStreams(String videoId) async {
+    try {
+      final data = await HttpClient.instance.getJson('$baseUrl/api/v1/videos/$videoId');
+      final sources = pickStreams(parseStreamCandidates(data));
+      if (sources == null) throw StateError('Invidious 实例没有返回可播放的流');
+      return sources;
+    } on DataSourceException {
+      rethrow;
+    } catch (error) {
+      throw toDataSourceException(error, fallbackMessage: '解析播放地址失败');
+    }
+  }
+
+  /// 把 /api/v1/videos/{id} 的返回体整理成候选流（纯函数，便于单测）
+  @visibleForTesting
+  StreamCandidates parseStreamCandidates(dynamic raw) {
+    final body = asMap(raw);
+    final muxed = <StreamCandidate>[];
+    final videoOnly = <StreamCandidate>[];
+    final audioOnly = <StreamCandidate>[];
+    // formatStreams：音视频合一；adaptiveFormats：音视频分离，按 type 的主类型区分
+    for (final entry in asList(body['formatStreams'])) {
+      final candidate = _candidate(entry);
+      if (candidate != null) muxed.add(candidate);
+    }
+    for (final entry in asList(body['adaptiveFormats'])) {
+      final candidate = _candidate(entry);
+      if (candidate == null) continue;
+      final type = entry is Map ? entry['type']?.toString() ?? '' : '';
+      (type.startsWith('audio') ? audioOnly : videoOnly).add(candidate);
+    }
+    return StreamCandidates(muxed: muxed, videoOnly: videoOnly, audioOnly: audioOnly);
+  }
+
+  StreamCandidate? _candidate(dynamic entry) {
+    if (entry is! Map) return null;
+    final url = _resolveUrl(entry['url']?.toString());
+    if (url == null || url.isEmpty) return null;
+    return StreamCandidate(
+      url,
+      bitrate: toNonNegativeInt(entry['bitrate']),
+      label: entry['qualityLabel']?.toString() ?? entry['type']?.toString() ?? '',
+    );
+  }
+
   /// 解析 trending / search 返回的数组
   @visibleForTesting
   List<VideoItem> parseItems(dynamic raw) {

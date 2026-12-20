@@ -18,6 +18,9 @@ class YoutubePage {
 /// 抽成类型是为了单测能注入假实现，不依赖真实网络。
 typedef YoutubePageLoader = Future<YoutubePage> Function(String query, Object? previous);
 
+/// 取某个视频的全部候选流（同样是为了单测注入）
+typedef YoutubeCandidatesLoader = Future<StreamCandidates> Function(String videoId);
+
 /// youtube_explode_dart 数据源：在手机本地直接解析 YouTube，免登录、免 API Key。
 ///
 /// 这个库没有“热门”接口，“推荐”标签用固定关键词搜索代替。
@@ -25,10 +28,12 @@ typedef YoutubePageLoader = Future<YoutubePage> Function(String query, Object? p
 class YoutubeRepository implements VideoRepository {
   YoutubeRepository({
     YoutubePageLoader? loader,
+    YoutubeCandidatesLoader? candidatesLoader,
     this.minInterval = const Duration(milliseconds: 1200),
     this.cacheTtl = const Duration(minutes: 3),
     this.maxPages = 10,
-  }) : _injectedLoader = loader;
+  })  : _injectedLoader = loader,
+        _injectedCandidatesLoader = candidatesLoader;
 
   /// 相邻两次请求的最小间隔（避免高频访问触发限制）
   final Duration minInterval;
@@ -41,6 +46,9 @@ class YoutubeRepository implements VideoRepository {
 
   final YoutubePageLoader? _injectedLoader;
   late final YoutubePageLoader _loader = _injectedLoader ?? _liveLoader;
+  final YoutubeCandidatesLoader? _injectedCandidatesLoader;
+  late final YoutubeCandidatesLoader _candidatesLoader =
+      _injectedCandidatesLoader ?? _liveCandidatesLoader;
 
   /// “推荐”标签使用的关键词
   static const String homeKeyword = 'music';
@@ -136,6 +144,40 @@ class YoutubeRepository implements VideoRepository {
         : await client.search.search(query, filter: TypeFilters.video);
     if (list == null) return const YoutubePage([], hasMore: false);
     return YoutubePage(list.map(_toVideoItem).toList(), hasMore: true, handle: list);
+  }
+
+  /// 解析播放直链。失败时保留异常原文（库的解析报错、网络错误都会原样带到 detail）
+  @override
+  Future<StreamSources> resolveStreams(String videoId) async {
+    try {
+      await _throttle();
+      final candidates = await _candidatesLoader(videoId);
+      final sources = pickStreams(candidates);
+      if (sources == null) {
+        throw StateError('没有找到可播放的流（muxed=${candidates.muxed.length}, '
+            'videoOnly=${candidates.videoOnly.length}, audioOnly=${candidates.audioOnly.length}）');
+      }
+      return sources;
+    } catch (e) {
+      throw toDataSourceException(e, fallbackMessage: '解析 YouTube 播放地址失败');
+    }
+  }
+
+  Future<StreamCandidates> _liveCandidatesLoader(String videoId) async {
+    final client = _liveClient ??= YoutubeExplode();
+    final manifest = await client.videos.streams.getManifest(VideoId(videoId));
+    String labelOf(VideoStreamInfo info) {
+      final height = info.videoResolution.height;
+      return height > 0 ? '${height}p' : 'video';
+    }
+
+    StreamCandidate toCandidate(StreamInfo info, String label) =>
+        StreamCandidate(info.url.toString(), bitrate: info.bitrate.bitsPerSecond, label: label);
+    return StreamCandidates(
+      muxed: [for (final s in manifest.muxed) toCandidate(s, '${labelOf(s)} 合一流')],
+      videoOnly: [for (final s in manifest.videoOnly) toCandidate(s, labelOf(s))],
+      audioOnly: [for (final s in manifest.audioOnly) toCandidate(s, s.codec.mimeType)],
+    );
   }
 
   static VideoItem _toVideoItem(Video video) {

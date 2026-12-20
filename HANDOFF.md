@@ -1,0 +1,40 @@
+# PiliTube HANDOFF
+
+多 Agent 接力开发的交接与约定速查。详细版交接文档见 `C:\Users\HR\Downloads\pilitube交接文档.md`（不在仓库内）。
+
+## 项目一句话
+
+B 站风双列瀑布流的 YouTube 第三方客户端（Flutter，免 GMS，免登录），CI 云端打包 APK。
+
+## 接力史
+
+| 时间 | 谁 | 内容 |
+| --- | --- | --- |
+| 2026-12-19 | ZCode | MVP（`c7f1c59`）：双列瀑布流 / 搜索 / 播放占位 / 设置 / 数据源抽象 |
+| 2026-12-19 | ZCode | CI 编译错误修复（`918d339`），CI 首次全绿 |
+| 2026-12-19 | SNnet | 任务 1 错误透出：`DataSourceException` 增 `detail`，UI 展示详情（`28f6297`） |
+| 2026-12-19~20 | 豆包(指导手改) | 任务 2 半成品：youtube_explode 数据源（未提交，有翻页串台等缺陷） |
+| 2026-12-20 | ZCode | 修复补齐任务 2 并提交（`ebcc396`），CI 全绿，APK 产出 |
+| 2026-12-20 | ZCode | 关闭 `continue-on-error`（独立提交）；本文件；任务 3 media_kit 播放器 |
+
+## 第二阶段任务与状态（需求源：Gemini 提示词）
+
+1. [x] 数据源：`youtube_explode_dart` 默认主源（`ebcc396`）。**已记录限制：该库无 trending 接口，"推荐"标签用固定关键词搜索代替（当前 `music`），真实热门留待后续迭代，Gemini 评审有条件通过。**
+2. [x] 错误透出（`28f6297`）。
+3. [~] 播放器：media_kit 替换播放页占位；播放/暂停、进度拖拽、dispose 释放。
+4. [ ] url_launcher"在外部/官方 App 打开"按钮（播放页）。
+5. [ ] CI 断言拆 ABI 产物各含 `libmpv.so`。
+
+## 硬约定（所有 Agent 必须遵守）
+
+- **错误体系**：所有失败走 `DataSourceException(message, [statusCode, cause, detail])`，UI 层用 `toDataSourceException()` 包装，禁止静默吞错、禁止另造错误通道。
+- **提交纪律**：小步独立提交；`git add` 精确到文件；禁止提交 `pubspec.lock` 之外的本地环境产物（`.flutter_tool_state`、`android/local.properties`、`GeneratedPluginRegistrant` 等）。
+- **测试**：所有测试禁止访问真实外网；新增网络依赖能力用注入假实现的方式测。
+- **CI**：`continue-on-error` 已关闭（自 `2d13a29`），analyze/test 失败即阻断。CI 固定 Flutter 3.50.3（受 `youtube_explode_dart` lock 约束 >=3.47）。
+- **禁做**：登录/token、倍速、手势全屏、后台播放、画中画、字幕、订阅/历史/评论、自动故障转移。
+
+## 本机环境速记（Windows）
+
+- Flutter 3.50.3 在 `D:\dev\flutter`（需镜像 `PUB_HOSTED_URL=https://pub.flutter-io.cn`、`FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`）。
+- 本机 hosts 把 `github.com`/`api.github.com` 指到 `127.0.0.1`，命令行访问 GitHub API 用 `curl --resolve api.github.com:443:20.205.243.168`（IP 可能变，重新 nslookup 即可），读日志用 git 存的凭据 `git credential fill`。
+- 用户自己执行不了也没关系：改动方负责 push 与盯 CI，git 命令给用户或经确认后代执行。

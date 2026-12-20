@@ -2,6 +2,34 @@
 
 多 Agent 接力开发的交接与约定速查。详细版交接文档见 `C:\Users\HR\Downloads\pilitube交接文档.md`（不在仓库内）。
 
+## 项目状态：已归档 / 停更（2026-12-20）
+
+归档基线：`acebd49`。不再继续修复 YouTube 数据源，也不推进播放器联调。
+
+**归档原因（真机实测，三路全断）**
+
+- YouTube 直连：`youtube_explode_dart` 2.5.3 取流报 `403`（库能拿到流清单，但 YouTube 拒绝提供），库反复重试直到超时；上游 issue #323 / #378 仍 open。
+- 不能靠升级解决：3.x 的签名解析只有 `DenoEJSSolver`（`Process.start('deno')`），手机上没有该可执行文件，无法运行。
+- 备选 Piped（`pipedapi.kavin.rocks`）：HTTP 525，实例源站故障。
+- 备选 Invidious（`yewtu.be`）：TLS 握手中断，当前网络无法连接。
+
+**已跑通、可复用**
+
+- B 站风双列瀑布流 UI：首页、分类标签、下拉刷新、上拉加载、搜索页、深色模式。
+- 设置页：数据源 / 实例切换、主题。
+- 错误透出与退避机制：`DataSourceException.detail`、界面简短提示 + “复制详情”、整体超时、限流冷却与指数退避、请求统一限速、直连失败降级。
+- 75 个自动化测试（全部使用假数据，不访问真实网络）。
+- 严格模式的 CI 云端分架构打包（analyze / test 失败即阻断，产物 `pilitube-apk`）。
+
+**未完成**
+
+- 真机视频播放（核心阻塞点）。
+- url_launcher“在外部/官方 App 打开”按钮。
+- CI 校验拆 ABI 产物包含 `libmpv.so`。
+- 真实 Trending（“推荐”目前用关键词搜索代替）。
+
+**如果重启**：先在设置页换一个可达的 Piped / Invidious 实例；若都不可达，需要更换播放的技术路线，而不是继续修当前这个库。
+
 ## 项目一句话
 
 B 站风双列瀑布流的 YouTube 第三方客户端（Flutter，免 GMS，免登录），CI 云端打包 APK。

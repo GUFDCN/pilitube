@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pilitube/data/invidious_repository.dart';
-import 'package:pilitube/data/mock_repository.dart';
 import 'package:pilitube/data/piped_repository.dart';
+import 'package:pilitube/data/youtube_repository.dart';
 import 'package:pilitube/state/settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('默认使用 Mock 数据源', () async {
+  test('默认使用 YouTube 直连数据源', () async {
     final settings = SettingsController(await SharedPreferences.getInstance());
-    expect(settings.dataSourceType, DataSourceType.mock);
-    expect(settings.repository, isA<MockRepository>());
+    expect(settings.dataSourceType, DataSourceType.youtube);
+    expect(settings.repository, isA<YoutubeRepository>());
     expect(settings.themeMode, ThemeMode.system);
   });
 

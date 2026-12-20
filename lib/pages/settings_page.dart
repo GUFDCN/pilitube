@@ -27,6 +27,12 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           const _Header('数据源'),
           _Tile(
+            title: 'YouTube 直连',
+            subtitle: '手机本地直接解析 YouTube，免登录、免 API Key；需要网络能访问 YouTube',
+            selected: type == DataSourceType.youtube,
+            onTap: () => settings.setDataSource(DataSourceType.youtube),
+          ),
+          _Tile(
             title: '演示数据（Mock）',
             subtitle: '内置假数据，无网络也能预览双列瀑布流',
             selected: type == DataSourceType.mock,

@@ -4,10 +4,11 @@ import 'package:pilitube/data/instances.dart';
 import 'package:pilitube/data/mock_repository.dart';
 import 'package:pilitube/data/piped_repository.dart';
 import 'package:pilitube/data/video_repository.dart';
+import 'package:pilitube/data/youtube_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 数据源类型：Mock 演示 / Piped 实例 / Invidious 实例
-enum DataSourceType { mock, piped, invidious }
+/// 数据源类型：Mock 演示 / Piped 实例 / Invidious 实例 / youtube
+enum DataSourceType { mock, piped, invidious, youtube }
 
 /// 全局设置控制器：主题模式、数据源与实例地址（SharedPreferences 持久化）
 class SettingsController extends ChangeNotifier {
@@ -16,21 +17,19 @@ class SettingsController extends ChangeNotifier {
     _themeMode = (themeIndex >= 0 && themeIndex < ThemeMode.values.length)
         ? ThemeMode.values[themeIndex]
         : ThemeMode.system;
-    final sourceIndex = _prefs.getInt(_kDataSource) ?? 0;
+    // 没有存过设置时默认 YouTube 直连
+    final sourceIndex = _prefs.getInt(_kDataSource) ?? DataSourceType.youtube.index;
     _dataSourceType = (sourceIndex >= 0 && sourceIndex < DataSourceType.values.length)
         ? DataSourceType.values[sourceIndex]
-        : DataSourceType.mock;
+        : DataSourceType.youtube;
     _pipedInstance = _prefs.getString(_kPipedInstance) ?? kPipedInstances.first.url;
     _invidiousInstance = _prefs.getString(_kInvidiousInstance) ?? kInvidiousInstances.first.url;
   }
-
   final SharedPreferences _prefs;
-
   static const String _kThemeMode = 'settings.themeMode';
   static const String _kDataSource = 'settings.dataSource';
   static const String _kPipedInstance = 'settings.pipedInstance';
   static const String _kInvidiousInstance = 'settings.invidiousInstance';
-
   late ThemeMode _themeMode;
   late DataSourceType _dataSourceType;
   late String _pipedInstance;
@@ -57,7 +56,7 @@ class SettingsController extends ChangeNotifier {
   void setDataSource(DataSourceType type) {
     if (type == _dataSourceType) return;
     _dataSourceType = type;
-    _repository = null;
+    _dropRepository();
     _prefs.setInt(_kDataSource, type.index);
     notifyListeners();
   }
@@ -76,8 +75,15 @@ class SettingsController extends ChangeNotifier {
     } else {
       return;
     }
-    _repository = null;
+    _dropRepository();
     notifyListeners();
+  }
+
+  /// 丢弃缓存的仓库对象；YouTube 仓库持有 http 客户端，需要显式释放
+  void _dropRepository() {
+    final repo = _repository;
+    if (repo is YoutubeRepository) repo.dispose();
+    _repository = null;
   }
 
   VideoRepository _buildRepository() {
@@ -88,6 +94,8 @@ class SettingsController extends ChangeNotifier {
         return PipedRepository(_pipedInstance);
       case DataSourceType.invidious:
         return InvidiousRepository(_invidiousInstance);
+      case DataSourceType.youtube:
+        return YoutubeRepository();
     }
   }
 }

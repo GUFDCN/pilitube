@@ -18,6 +18,8 @@ void main() {
 
   Future<void> pumpApp(WidgetTester tester, {ThemeMode themeMode = ThemeMode.light}) async {
     final settings = SettingsController(await SharedPreferences.getInstance());
+    // 界面测试固定用 Mock：默认的 YouTube 数据源会去连真实网络
+    settings.setDataSource(DataSourceType.mock);
     settings.setThemeMode(themeMode);
     await tester.pumpWidget(
       MultiProvider(

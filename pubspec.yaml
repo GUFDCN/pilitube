@@ -26,7 +26,7 @@ dependencies:
   # Android 原生库：
   # media_kit_libs_android_video: ^1.3.6
   # ================== 备选免登录解析（阶段三按需启用）==================
-  # youtube_explode_dart: ^2.3.1
+  youtube_explode_dart: ^2.3.1
 
 dev_dependencies:
   flutter_test:

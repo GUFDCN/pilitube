@@ -1,5 +1,7 @@
 # Flutter / Dart
 .dart_tool/
+.flutter_tool_state
+**/local.properties
 .packages
 .flutter-plugins
 .flutter-plugins-dependencies

@@ -18,11 +18,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 固定一个满足 pubspec 约束（>=3.4.0）的稳定版，保证构建可复现
+      # 与 pubspec.lock 的 SDK 要求（>=3.47）保持一致；本机验证用的也是这个版本
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: '3.27.4'
+          flutter-version: '3.50.3'
           cache: true
 
       # 补齐 Android 工程壳：只生成缺失的文件，不覆盖已提交的 lib/ test/ Manifest
@@ -33,8 +33,9 @@ jobs:
         run: flutter pub get
 
       # 以下两步不阻塞打包：即使有告警 / 测试失败，APK 照常产出；但建议把红字日志修掉
+      # info 级提示（如 SDK 自带的弃用提醒）不算失败；warning / error 仍然会让这一步标红
       - name: 静态检查
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
         continue-on-error: true
 
       - name: 单元测试
